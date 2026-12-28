@@ -43,7 +43,7 @@ class AlertaBaixa
     readonly Dictionary<string, DateTime> desde = new Dictionary<string, DateTime>();
     readonly HashSet<string> avisados = new HashSet<string>();
 
-    public bool Checar(string id, int pct, bool valido, DateTime agora)
+    public bool Checar(string id, int pct, bool valido, DateTime agora, int segundos = 60)
     {
         if (!valido || pct < 0 || pct > 20)
         {
@@ -53,6 +53,23 @@ class AlertaBaixa
         }
         DateTime t;
         if (!desde.TryGetValue(id, out t)) { desde[id] = agora; return false; }
-        return (agora - t).TotalSeconds >= 60 && avisados.Add(id);
+        return (agora - t).TotalSeconds >= segundos && avisados.Add(id);
+    }
+}
+
+// Texto ao passar o mouse no icone da bandeja. O Windows Forms aceita no maximo 63 letras:
+// se nao couber, tira o estado do controle e depois encurta os nomes, para nenhum aparelho sumir.
+static class Dica
+{
+    public static string Montar(string controle, string estado, List<KeyValuePair<string, string>> outros)
+    {
+        for (int max = 40; ; max--)
+        {
+            string s = controle == null ? "" : "Controle: " + controle + (max == 40 ? " - " + estado : "");
+            foreach (var x in outros)
+                s += (s == "" ? "" : "\n") + (x.Key.Length > max ? x.Key.Substring(0, max - 1) + "…" : x.Key) + ": " + x.Value;
+            if (s.Length <= 63) return s;
+            if (max == 5) return s.Substring(0, 63);
+        }
     }
 }

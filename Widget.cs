@@ -152,7 +152,7 @@ class Widget : Window
     List<Celular> celulares = new List<Celular>();
     readonly Dictionary<string, Linha> linhas = new Dictionary<string, Linha>(); // reaproveitadas, para nao cortar a animacao
     double posX, posY; // onde a pessoa deixou o widget
-    bool haviaAlgo, fixado;
+    bool haviaAlgo, fixado, haviaRelogio;
     readonly Dictionary<string, string> linhasCase = new Dictionary<string, string>(); // ultima leitura de cada case e do relogio
     readonly Border corpo = new Border();
     WF.NotifyIcon bandeja;
@@ -251,6 +251,9 @@ class Widget : Window
         var novos = new List<string>();
         foreach (var x in f) if (!fones.Exists(y => y.Endereco == x.Endereco)) { novos.Add(x.Endereco); novos.Add("case" + x.Endereco); }
         foreach (var x in cel) if (!celulares.Exists(y => y.Id == x.Id)) novos.Add(x.Id);
+        bool haRelogio = RelogioPresente();
+        if (haRelogio && !haviaRelogio) novos.Add(Relogio.Chave);
+        haviaRelogio = haRelogio;
         fones = f; celulares = cel;
         Mostrar(l);
         AtualizarBandeja();
@@ -262,12 +265,14 @@ class Widget : Window
         }
         if (novos.Count > 0) Aparecer();
         foreach (var id in novos) if (linhas.ContainsKey(id)) linhas[id].Entrar();
-        bool haAlgo = presenca.NoCabo || fones.Count > 0 || celulares.Count > 0;
+        bool haAlgo = presenca.NoCabo || fones.Count > 0 || celulares.Count > 0 || haRelogio;
         if (haviaAlgo && !haAlgo) Hide();
         haviaAlgo = haAlgo;
         Avisar(l);
         Salvar();
     }
+
+    static bool RelogioPresente() { var r = Relogio.Ultima; return r != null && r.Presente(DateTime.Now); }
 
     void Aparecer()
     {
@@ -314,8 +319,10 @@ class Widget : Window
             b += min < 0 ? " · calculando tempo" : " · 100% em ~" + Duracao((min + 0.01) / 60);
         }
         controle.Definir(pct, num, a, aoVivo ? b : a + " · " + b, aoVivo, aoVivo && l.Carregando && pct < 100);
-        // Com outro aparelho conectado, a linha do controle so aparece quando ele esta no cabo
-        controle.Visibility = aoVivo || presenca.NoCabo || fones.Count + celulares.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        // Com outro aparelho conectado, a linha do controle so aparece quando ele esta no cabo.
+        // So com o relogio, ela sai apenas se o controle estiver desconectado.
+        bool soRelogio = l != null && l.Ligacao == Ligacao.Desconectado && RelogioPresente();
+        controle.Visibility = aoVivo || presenca.NoCabo || (fones.Count + celulares.Count == 0 && !soRelogio) ? Visibility.Visible : Visibility.Collapsed;
         var visiveis = new List<Linha>();
         foreach (var c in celulares)
         {
@@ -373,6 +380,11 @@ class Widget : Window
             if (k != null && alerta.Checar("case" + f.Endereco, k.Porcento, k.AoVivo && !k.Carregando, DateTime.UtcNow))
                 bandeja.ShowBalloonTip(5000, "Bateria da case baixa", "A case do " + f.Nome + " está com " + k.Porcento + "%.", WF.ToolTipIcon.Warning);
         }
+        // O iPhone so e lido no cabo: avisa se estiver baixo e sem carregar (porta fraca, cabo ruim).
+        // 90 s garantem duas leituras, que sao feitas a cada 60 s.
+        foreach (var x in celulares)
+            if (alerta.Checar(x.Id, x.Porcento, x.Porcento >= 0 && !x.Carregando, DateTime.UtcNow, 90))
+                bandeja.ShowBalloonTip(5000, "Bateria do " + x.Nome + " baixa", "Está com " + x.Porcento + "% e não está carregando.", WF.ToolTipIcon.Warning);
         var rel = Relogio.Ultima;
         if (rel != null && alerta.Checar(Relogio.Chave, rel.Porcento, rel.Recente(DateTime.Now), DateTime.UtcNow))
             bandeja.ShowBalloonTip(5000, "Bateria do relógio baixa", rel.Nome + " está com " + rel.Porcento + "%.", WF.ToolTipIcon.Warning);
@@ -457,10 +469,13 @@ class Widget : Window
             DestroyIcon(h);
             if (velho != null) velho.Dispose();
         }
-        string dica = usaFone ? "" : "Controle: " + controle.Numero.Text + " - " + controle.Estado;
-        foreach (var x in celulares) dica += (dica == "" ? "" : "\n") + x.Nome + ": " + (x.Porcento < 0 ? "no cabo" : x.Porcento + "%");
-        foreach (var f in fones) dica += (dica == "" ? "" : "\n") + f.Nome + ": " + (f.Principal() < 0 ? "--" : f.Principal() + "%");
-        bandeja.Text = dica.Length > 63 ? dica.Substring(0, 63) : dica;
+        var outros = new List<KeyValuePair<string, string>>();
+        foreach (var x in celulares) outros.Add(new KeyValuePair<string, string>(x.Nome, x.Porcento < 0 ? "no cabo" : x.Porcento + "%"));
+        foreach (var f in fones) outros.Add(new KeyValuePair<string, string>(f.Nome, f.Principal() < 0 ? "--" : f.Principal() + "%"));
+        var rel = Relogio.Ultima; var hoje = DateTime.Now;
+        if (rel != null && rel.Mostrar(hoje))
+            outros.Add(new KeyValuePair<string, string>("Relógio", rel.Porcento + "%" + (rel.Recente(hoje) ? "" : rel.Quando.Date == hoje.Date ? rel.Quando.ToString(" (HH:mm)") : rel.Quando.ToString(" (dd/MM)"))));
+        bandeja.Text = Dica.Montar(usaFone ? null : controle.Numero.Text, controle.Estado, outros);
     }
 
     // ---- estado ----
@@ -554,6 +569,14 @@ class Widget : Window
         int[,] seq = { { 0, 10 }, { 3, 90 }, { 10, 20 }, { 60, 20 }, { 71, 20 }, { 90, 19 }, { 100, 22 }, { 200, 20 }, { 300, 20 }, { 310, 60 }, { 320, 15 }, { 390, 15 } };
         for (int i = 0; i < seq.GetLength(0); i++) tx += al.Checar("x", seq[i, 1], true, t.AddSeconds(seq[i, 0])) ? "1 " : "0 ";
         sb.AppendLine("alerta=" + tx + "(esperado 0 0 0 0 1 0 0 0 0 0 0 1)");
+        al = new AlertaBaixa(); tx = "";
+        for (int i = 0; i <= 120; i += 30) tx += al.Checar("i", 15, i != 30, t.AddSeconds(i), 90) ? "1 " : "0 ";
+        sb.AppendLine("alerta iphone=" + tx + (al.Checar("i", 15, true, t.AddSeconds(150), 90) ? "1" : "0") + " (carregando aos 30 s; esperado 0 0 0 0 0 1)");
+        var lr = new LeituraRelogio { Porcento = 30, Quando = t };
+        sb.AppendLine("relogio presente=" + lr.Presente(t.AddMinutes(29)) + "/" + lr.Presente(t.AddMinutes(31)) + " (esperado True/False)");
+        var dc = Dica.Montar("78%", "Carregando", new List<KeyValuePair<string, string>> { new KeyValuePair<string, string>("iPhone", "no cabo"),
+            new KeyValuePair<string, string>("JBL Wave Buds 2", "70%"), new KeyValuePair<string, string>("Relógio", "30% (14:05)") });
+        sb.AppendLine("dica=" + dc.Replace("\n", " | ") + " [" + dc.Length + "] (esperado os 4 aparelhos, ate 63 letras)");
         var cs = Celulares.Filtrar(new List<KeyValuePair<string, string>> {
             new KeyValuePair<string, string>(@"USB\VID_05AC&PID_12A8\X", null), new KeyValuePair<string, string>(@"USB\VID_05AC&PID_12A8&MI_00\6", "Apple iPhone"),
             new KeyValuePair<string, string>(@"USB\VID_04E8&PID_6860\Y", "Galaxy"), new KeyValuePair<string, string>(@"USB\VID_3537&PID_1040\5", null) });
@@ -579,14 +602,14 @@ class Widget : Window
         var casos = new[] {
             new Leitura { Ligacao = Ligacao.Cabo, Porcento = 78, Carregando = true }, new Leitura { Ligacao = Ligacao.Cabo, Porcento = 100 },
             new Leitura { Ligacao = Ligacao.SemFio }, new Leitura { Ligacao = Ligacao.SemFio }, new Leitura(),
-            new Leitura { Ligacao = Ligacao.Cabo, Porcento = 78, Carregando = true }, new Leitura { Ligacao = Ligacao.SemFio } };
+            new Leitura { Ligacao = Ligacao.Cabo, Porcento = 78, Carregando = true }, new Leitura { Ligacao = Ligacao.SemFio }, new Leitura() }; // o ultimo: so o relogio
         var pilha = new StackPanel { Background = Brushes.SlateGray };
         for (int i = 0; i < casos.Length; i++)
         {
             var w = new Widget();
             if (i == 2) w.mem = new Memoria { Porcento = 64, Quando = t, HorasSemFio = 1.5 };
             if (i == 3) w.mem = m;
-            if (i > 4) w.fones.Add(new Fone { Endereco = "A", Nome = "JBL Wave Buds 2", Porcento = i == 5 ? 70 : 20, Conectado = true, Case = new CaseInfo { Porcento = 50, Quando = t, Esquerdo = i == 5 ? 80 : 20, Direito = i == 5 ? 70 : -1, AoVivo = i == 5, Carregando = i == 5 } });
+            if (i == 5 || i == 6) w.fones.Add(new Fone { Endereco = "A", Nome = "JBL Wave Buds 2", Porcento = i == 5 ? 70 : 20, Conectado = true, Case = new CaseInfo { Porcento = 50, Quando = t, Esquerdo = i == 5 ? 80 : 20, Direito = i == 5 ? 70 : -1, AoVivo = i == 5, Carregando = i == 5 } });
             if (i == 6) Relogio.Ultima = new LeituraRelogio { Porcento = 30, Quando = t };
             if (i == 6) w.celulares.Add(new Celular { Id = "C", Nome = "iPhone" });
             w.Mostrar(casos[i]);

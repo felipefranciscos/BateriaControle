@@ -15,6 +15,8 @@ class LeituraRelogio
     public int Porcento;
     public DateTime Quando;
     public bool Recente(DateTime agora) { return (agora - Quando).TotalMinutes < 12; }
+    // Por perto: com folga para uma ou duas leituras perdidas nao esconderem e reabrirem o widget
+    public bool Presente(DateTime agora) { return (agora - Quando).TotalMinutes < 30; }
     public bool Mostrar(DateTime agora) { return (agora - Quando).TotalDays < 3; }
 }
 
