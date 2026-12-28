@@ -1,0 +1,7 @@
+# Estado local: endereco Bluetooth e ultimas leituras
+estado.txt
+
+# Gerados pelo compilar.bat e pelo --teste
+*.exe
+teste.txt
+teste.png
